@@ -41,7 +41,7 @@ function T.Test(sN, fT)
   else nFail = nFail + 1; print("  FAIL  "..sN.."\n          "..vE) end
 end
 
-for _, sN in ipairs({"source", "language", "search", "window"}) do
+for _, sN in ipairs({"source", "language", "search", "window", "tabs"}) do
   if(not arg[1] or sN:find(arg[1], 1, true)) then print(sN)
     local bS, vE = pcall(function() assert(loadfile(sDir.."/test_"..sN..".lua"))(T) end)
     if(not bS) then nFail = nFail + 1; print("  FAIL  "..tostring(vE)) end

@@ -92,11 +92,17 @@ function P:Remove() self.__valid = false end
 function P:Close() self:SetVisible(false)
   if(self.__delete ~= false) then self:Remove() end
   if(self.OnClose) then self:OnClose() end end
-function P:AddSheet(s, p) return {Tab = vgui.Create("DTab", self), Panel = p, Name = s} end
+function P:AddSheet(s, p) local t = {Tab = vgui.Create("DTab", self), Panel = p, Name = s}
+  function t.Tab:GetPanel() return p end
+  if(not self.Items) then self.Items, self.tabScroller = {}, vgui.Create("DHorizontalScroller", self)
+    self.tabScroller.Panels = {} end
+  table.insert(self.Items, t); table.insert(self.tabScroller.Panels, t.Tab); return t end
+function P:GetItems() return self.Items or {} end
+function P:ScrollToChild(p) self.__scroll = p end
 function P:SetActiveTab(p) self.__active = p end
 function P:GetActiveTab() return self.__active end
 -- Methods without an effect in the tests. Add a name here only when it really exists in the game
-for s in ([[InvalidateLayout MakePopup SelectAllText SetAllowNonAsciiCharacters SetCursor SetDark SetFadeTime SetIcon
+for s in ([[InvalidateLayout MakePopup Open SelectAllText SetAllowNonAsciiCharacters SetCursor SetDark SetFadeTime SetIcon
   SetMultiline SetNumeric SetScreenLock SetScroll SetTitle SetTooltip SetUp SizeToContents]]):gmatch("%S+") do P[s] = none end
 function P:GetScroll() return 0 end
 
@@ -108,6 +114,13 @@ function vgui.Create(n, p)
     {__index = function(_, k) if(tC[k] ~= nil) then return tC[k] end; return P[k] end})
   table.insert(M.Panels, o); if(tC.Init) then o:Init() end; return o
 end
+
+function DermaMenu() -- The last opened menu is used by the tests
+  M.Menu = vgui.Create("DMenu"); M.Menu.Options = {}
+  function M.Menu:AddOption(s, f) local o = vgui.Create("DMenuOption", self)
+    o:SetText(s); o.DoClick = f; o.SetImage = function(_, i) o.Image = i end
+    table.insert(self.Options, o); return o end
+  return M.Menu end
 
 ---------------- CONTROL ----------------
 function M.Reset(tP) -- Starts with a new game

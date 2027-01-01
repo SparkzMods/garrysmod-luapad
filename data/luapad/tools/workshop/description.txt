@@ -24,6 +24,7 @@ Luapad is an in-game scripting environment that lets you write, save, and run Lu
  [*] Go to row, trim trailing or leading spaces, block indent and upper / lower case conversion ( Ctrl + F5 )
  [*] Unlimited undo and redo for every edit including trimming and case changes
  [*] Links in the code can be opened in the Steam overlay from the context menu
+ [*] Tab list for quick switching, plus tab sorting by name, path, type or content length
  [*] Custom tab labels and icons, plus copying of a file's name, path, date, size or theme
  [*] Refresh, close or save the current tab, the tabs to the left or right, the others or all of them
  [*] User settings panel and an admin settings panel that applies the values on the server

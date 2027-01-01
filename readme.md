@@ -35,6 +35,7 @@ full localization. Code execution stays restricted to the people who should have
  * File browser for the `data`, `lua`, `addons`, `download` and `gamemodes` folders
  * Files outside the `data` folder open read-only, so game and addon files cannot be overwritten
  * Refresh, close or save the current tab, the tabs to the left or right, the others or all of them
+ * Tab list for quick switching, plus tab sorting by name, path, type or content length
  * Custom tab labels and icons, plus copying of a file's name, path, date, size or theme
 
 ### Themes

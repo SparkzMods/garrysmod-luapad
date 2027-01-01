@@ -38,6 +38,13 @@ local GLOB_CONFIG = {
   KEYMTR = setmetatable({}, {__mode = "k"}), -- Weak keys, no cleanup needed
   PRESND = {OK = "ambient/water/drip%s.wav", WR = "ambient/energy/spark%s.wav", ER = "ambient/energy/zap%s.wav"},
   DATFMT = "%Y-%m-%d %H:%M:%S", -- Date and time general format
+  SRTTAB = { -- Values used for sorting the tabs. The array part is the menu order
+    "name", "path", "type", "size", -- Name and path also arrange the equal ones
+    ["name"] = function(pT, tS) return (luapad.IsHere(tS.Term) and tS.Term or tS.Name):lower() end,
+    ["path"] = function(pT, tS) return (tS.Path..tS.Name):lower() end,
+    ["type"] = function(pT, tS) return (tS.Name:match("%.([^%.]+)$") or ""):lower() end,
+    ["size"] = function(pT, tS) return pT:GetContents():len() end
+  },
   CFLAGS = bit.bor(FCVAR_ARCHIVE, FCVAR_PRINTABLEONLY),
   RFLAGS = bit.bor(FCVAR_ARCHIVE, FCVAR_PRINTABLEONLY, FCVAR_REPLICATED, FCVAR_NOTIFY)
 }
@@ -1608,6 +1615,7 @@ function luapad.Toggle()
   luapad.AddToolbarItem("luapad.toolbar.tip.settings", "cog", luapad.OpenSettingsUser, luapad.OpenSettingsAdmin)
   luapad.AddToolbarItem("luapad.toolbar.tip.font", "style", luapad.SetFontEntry, luapad.OpenFontMenu)
   luapad.AddToolbarItem("luapad.toolbar.tip.theme", "folder_palette", luapad.SetThemeEntry, luapad.OpenThemeMenu)
+  luapad.AddToolbarItem("luapad.toolbar.tip.select" , "tab"       , luapad.OpenTabsMenu, luapad.OpenSortMenu)
   luapad.AddToolbarItem("luapad.toolbar.tip.tabs"   , "briefcase" , luapad.LoadTabs, luapad.SaveTabs)
 
   if (file.Exists(GLOB_CONFIG.DATADR[2]..table.concat(GLOB_CONFIG.SAVTAB), "DATA")) then
@@ -3383,6 +3391,108 @@ function luapad.OpenCloseMenu()
   if(not IsValid(pMenu)) then return end
   pMenu:SetPos(gui.MousePos())
   luapadAttachCloseMenu(pMenu)
+  pMenu:Open()
+end
+
+--[[
+ * Makes a tab active and scrolls the tab list to it
+ * vTre > The tab to be shown
+]]
+function luapad.ShowTab(vTre)
+  if(SERVER) then return end
+  local pS = luapad.PropertySheet
+  if(not IsValid(pS)) then return end
+  local pT = pS:GetTabSwitch(vTre)
+  if(not IsValid(pT)) then return end
+  pS:SetActiveTab(pT)
+  pS.tabScroller:ScrollToChild(pT)
+  pT:GetTextArea():RequestFocus()
+end
+
+--[[
+ * Sorts the tabs. The active tab stays the same
+ * Tabs with equal values are arranged by name and then by path
+ * sKey  > Value to sort by: name, path, type or size (content length)
+ * bDesc > Use descending order
+]]
+function luapad.SortTabs(sKey, bDesc)
+  if(SERVER) then return end
+  local pS = luapad.PropertySheet
+  if(not IsValid(pS)) then return end
+  local tS, tI, tV = GLOB_CONFIG.SRTTAB, pS:GetItems(), {}
+  local fGet = tS[sKey] -- The menu order is not a function
+  if(not isfunction(fGet) or #tI == 0) then return end
+  for iD = 1, #tI do
+    local pT = tI[iD].Tab; local tN = pT:GetStreamInfo()
+    tV[iD] = {Item = tI[iD], ID = iD, Val = fGet(pT, tN),
+      Name = tS.name(pT, tN), Path = tS.path(pT, tN)}
+  end
+  table.sort(tV, function(u, v)
+    if(u.Val ~= v.Val) then
+      if(bDesc) then return u.Val > v.Val end
+      return u.Val < v.Val
+    end
+    if(u.Name ~= v.Name) then return u.Name < v.Name end
+    if(u.Path ~= v.Path) then return u.Path < v.Path end
+    return u.ID < v.ID
+  end)
+  -- The sheet and its scroller have separate lists which must match
+  local pC = pS.tabScroller
+  for iD = 1, #tV do
+    tI[iD] = tV[iD].Item
+    pC.Panels[iD] = tV[iD].Item.Tab
+  end
+  pC:InvalidateLayout(true)
+  local pA = pS:GetActiveTab()
+  if(IsValid(pA)) then pC:ScrollToChild(pA) end
+  local sK = "luapad.menu.sort."..sKey..(bDesc and ".desc" or ".asc")
+  luapad.SetStatus("luapad.tabs.sorted", "STAT_OK", #tI, language.GetPhrase(sK))
+end
+
+--[[
+ * Opens a menu with all the tabs to choose the active one
+]]
+function luapad.OpenTabsMenu()
+  if(SERVER) then return end
+  local pS = luapad.PropertySheet
+  if(not IsValid(pS)) then return end
+  local tI, pA = pS:GetItems(), pS:GetActiveTab()
+  if(#tI == 0) then return end
+  local pMenu = DermaMenu()
+  if(not IsValid(pMenu)) then return end
+  pMenu:SetPos(gui.MousePos())
+  for iD = 1, #tI do
+    local pT = tI[iD].Tab
+    local tS = pT:GetStreamInfo()
+    local sN = (luapad.IsHere(tS.Term) and tS.Term or tS.Name)
+    local pO = pMenu:AddOption(iD..": "..sN, function()
+      if(IsValid(pT)) then luapad.ShowTab(pT) end
+    end) -- The active tab is marked instead of showing its icon
+    pO:SetImage(luapad.ToIcon((pT == pA) and "tick" or luapad.GetIcon(tS.Icon)))
+    pO:SetTooltip(tS.Path..tS.Name)
+  end
+  pMenu:Open()
+end
+
+--[[
+ * Opens a menu with the options for sorting the tabs
+]]
+function luapad.OpenSortMenu()
+  if(SERVER) then return end
+  local pMenu = DermaMenu()
+  if(not IsValid(pMenu)) then return end
+  pMenu:SetPos(gui.MousePos())
+  local tS = GLOB_CONFIG.SRTTAB
+  for iD = 1, #tS do
+    local sKey = tS[iD]
+    local sK = "luapad.menu.sort."..sKey
+    pMenu:AddOption(language.GetPhrase(sK..".asc"), function()
+      luapad.SortTabs(sKey, false)
+    end):SetImage(luapad.ToIcon("arrow_down"))
+    pMenu:AddOption(language.GetPhrase(sK..".desc"), function()
+      luapad.SortTabs(sKey, true)
+    end):SetImage(luapad.ToIcon("arrow_up"))
+  end
   pMenu:Open()
 end
 
