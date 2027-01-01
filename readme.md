@@ -20,7 +20,8 @@ full localization. Code execution stays restricted to the people who should have
  * Unlimited undo and redo for every edit, including trimming and case changes
 
 ### Navigation and editing tools
- * Search with Lua patterns or plain text, forwards (`F3`) and backwards (`Ctrl + F3`)
+ * Search and replace in a separate window with match case, whole word, wrap around and Lua patterns
+ * Find the next (`F3`) and previous (`Ctrl + F3`) match, even when the search window is closed
  * Bookmarks (`Ctrl + F2` to toggle, `F2` to jump) that follow the text when lines are added or removed
  * Go to row, trim trailing or leading spaces, block indent and upper / lower case conversion (`Ctrl + F5`)
  * Links in the code can be opened in the Steam overlay from the context menu
@@ -60,6 +61,7 @@ full localization. Code execution stays restricted to the people who should have
 | `Ctrl + T` | Run on the server |
 | `Ctrl + B` | Run shared |
 | `Ctrl + F` | Search |
+| `Ctrl + H` | Replace |
 | `F3` / `Ctrl + F3` | Next / previous match |
 | `Ctrl + F2` / `F2` | Toggle bookmark / jump to bookmark |
 | `Ctrl + F5` | Upper / lower case conversion |

@@ -19,7 +19,7 @@ Luapad is an in-game scripting environment that lets you write, save, and run Lu
  [*] Bundled [b]JetBrains Mono NL[/b] monospace font with six sizes ( Ctrl + mouse wheel to zoom )
  [*] Word wrap, real tabs or spaces, adjustable tab size and auto-fitting line number gutter
  [*] Show paragraph mode that draws spaces, tabs and line endings
- [*] Search with Lua patterns or plain text, forward ( F3 ) and backwards ( Ctrl + F3 )
+ [*] Search and replace window with plain text or Lua patterns, forward ( F3 ) and backwards ( Ctrl + F3 )
  [*] Bookmarks ( Ctrl + F2 to toggle, F2 to jump ) that follow the text when lines are added or removed
  [*] Go to row, trim trailing or leading spaces, block indent and upper / lower case conversion ( Ctrl + F5 )
  [*] Unlimited undo and redo for every edit including trimming and case changes
@@ -36,7 +36,7 @@ Luapad is an in-game scripting environment that lets you write, save, and run Lu
 [list]
  [*] [b]Ctrl + N[/b] new file, [b]Ctrl + O[/b] open, [b]Ctrl + S[/b] save, [b]Ctrl + Alt + S[/b] save as
  [*] [b]Ctrl + G[/b] run on the client, [b]Ctrl + T[/b] run on the server, [b]Ctrl + B[/b] run shared
- [*] [b]Ctrl + F[/b] search, [b]F3[/b] / [b]Ctrl + F3[/b] next / previous match
+ [*] [b]Ctrl + F[/b] search, [b]Ctrl + H[/b] replace, [b]F3[/b] / [b]Ctrl + F3[/b] next / previous match
  [*] [b]Ctrl + Z[/b] undo, [b]Ctrl + Y[/b] redo, [b]Ctrl + A[/b] select all
  [*] [b]Tab[/b] / [b]Shift + Tab[/b] indent / unindent the selection
  [*] [b]Ctrl + F4[/b] close the tab, [b]Alt + F4[/b] close the editor, [b]F1[/b] about

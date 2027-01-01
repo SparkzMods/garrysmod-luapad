@@ -83,6 +83,13 @@ if(CLIENT) then
   VAR_STM = CreateConVar(GLOB_CONFIG.ADDONN[2].."_statmsgtm",   1, GLOB_CONFIG.CFLAGS, "Status messages time visible fraction delta", 0, 10)
   VAR_FSZ = CreateConVar(GLOB_CONFIG.ADDONN[2].."_fontisize",   2, GLOB_CONFIG.CFLAGS, "Default font size when argument is not here", 0, 6)
   VAR_THM = CreateConVar(GLOB_CONFIG.ADDONN[2].."_themename","XX", GLOB_CONFIG.CFLAGS, "Syntax highlighting theme being used")
+  -- Search window options. They are not a part of the tab settings
+  GLOB_CONFIG.VARSRC = {
+    {"Case", CreateConVar(GLOB_CONFIG.ADDONN[2].."_matchcase", 0, GLOB_CONFIG.CFLAGS, "Search matches the letter case", 0, 1)},
+    {"Word", CreateConVar(GLOB_CONFIG.ADDONN[2].."_wholeword", 0, GLOB_CONFIG.CFLAGS, "Search matches whole words only", 0, 1)},
+    {"Wrap", CreateConVar(GLOB_CONFIG.ADDONN[2].."_wraparnd" , 1, GLOB_CONFIG.CFLAGS, "Search continues from the other end of the file", 0, 1)},
+    {"Patt", CreateConVar(GLOB_CONFIG.ADDONN[2].."_luapattn" , 0, GLOB_CONFIG.CFLAGS, "Search uses Lua patterns", 0, 1)}
+  }
   GLOB_CONFIG.VARUSR = {
     {VAR_GTW, "GetInt"   , function(pT, pA, vV) pA:SetGutterWidth(vV)  ; pA:GetStreamInfo().Gwid = pA:GetGutterWidth()   end},
     {VAR_TBI, "GetBool"  , function(pT, pA, vV) pA:SetTabInsert(vV)    ; pA:GetStreamInfo().Tabi = pA:GetTabInsert()     end},
@@ -1443,6 +1450,7 @@ function luapad.Toggle()
     function luapad.Frame:OnClose()
       self:SetVisible(false)
       self:CloseSettings()
+      luapad.CloseSearch()
       luapad.SaveTabs()
     end
   else
@@ -1450,6 +1458,7 @@ function luapad.Toggle()
     function luapad.Frame:OnClose()
       self:SetVisible(true)
       self:CloseSettings()
+      luapad.CloseSearch()
       luapad.SaveTabs()
       luapad.Toggle()
     end -- Thanks Microosoft -SparkZ
@@ -1591,6 +1600,7 @@ function luapad.Toggle()
   luapad.AddToolbarItem("luapad.toolbar.tip.save"      , "disk"       , luapad.SaveScript, luapad.SaveAll)
   luapad.AddToolbarItem("luapad.toolbar.tip.saveas"    , "page_save"  , luapad.SaveAsScript)
   luapad.AddToolbarSpacer()
+  luapad.AddToolbarItem("luapad.toolbar.tip.search" , "find"            , function() luapad.OpenSearch() end, function() luapad.OpenSearch(nil, "replace") end)
   luapad.AddToolbarItem("luapad.toolbar.tip.execute", "script_lightning", luapad.RunScriptClient , luapad.OpenExecuteMenu)
   luapad.AddToolbarItem("luapad.toolbar.tip.refresh", "page_refresh"    , luapad.RefreshTabActive, luapad.OpenRefreshMenu)
   luapad.AddToolbarItem("luapad.toolbar.tip.close"  , "page_delete"     , luapad.CloseTabActive  , luapad.OpenCloseMenu)
@@ -3777,175 +3787,278 @@ function luapad.OpenTree()
   return pTree
 end
 
+--[[
+ * Selects the next match in the active tab. Works with closed search window
+ * bRev > Search backwards
+]]
+function luapad.SearchNext(bRev)
+  if(SERVER) then return end
+  local pF, pA, tQ = luapad.SearchFrame, nil, nil
+  if(IsValid(pF)) then pA, tQ = pF:GetSearch() end
+  if(not pA) then luapad.OpenSearch(); return end
+  local iR, tM, bW, sE = pA:FindMatch(tQ, bRev)
+  if(sE) then
+    luapad.SetStatus("luapad.search.error", "STAT_ER", sE)
+  elseif(not iR) then
+    luapad.SetStatus("luapad.search.missing", "STAT_WR", tQ.Src)
+  else -- Move the caret to mark the match
+    pA:SetCaret({iR, tM[2] + 1}, {iR, tM[1]})
+    local sK = (bW and "luapad.search.wrapped" or "luapad.search.found")
+    luapad.SetStatus(sK, "STAT_OK", tQ.Src, iR, tM[1], tM[2])
+  end
+end
 
 --[[
- * Every request is relative to the main game folder
- * Paths starting with `data/` use the `data` folder
- * This is done so that the file can be reloaded properly
- * Otherwise it will just read the game file system where
- * the content is refreshed during the game startup
+ * Shows how many matches there are in the active tab
 ]]
-function luapad.OpenSearch(sCon)
+function luapad.SearchCount()
   if(SERVER) then return end
+  local pF = luapad.SearchFrame
+  if(not IsValid(pF)) then return end
+  local pA, tQ = pF:GetSearch()
+  if(not pA) then return end
+  local nC, sE = pA:CountMatches(tQ)
+  if(sE) then luapad.SetStatus("luapad.search.error", "STAT_ER", sE); return end
+  luapad.SetStatus("luapad.search.count", "STAT_OK", nC, tQ.Src)
+end
 
-  local pSheet = luapad.PropertySheet
-  if(not IsValid(pSheet)) then return end
+--[[
+ * Replaces the selected match and selects the next one
+ * When the selection is not a match only selects the next one
+]]
+function luapad.SearchReplace()
+  if(SERVER) then return end
+  local pF = luapad.SearchFrame
+  if(not IsValid(pF)) then return end
+  local pA, tQ, sR = pF:GetSearch()
+  if(not pA) then return end
+  local bR, sE = pA:ReplaceMatch(tQ, sR)
+  if(sE) then luapad.SetStatus("luapad.search.error", "STAT_ER", sE); return end
+  luapad.SearchNext()
+end
 
-  if (luapad.SearchArea) then
-    local pB = luapad.SearchArea
-    if(IsValid(pB)) then pB:Remove() end
-    luapad.SearchArea = nil
+--[[
+ * Replaces all the matches in the active tab with one undo step
+]]
+function luapad.SearchReplaceAll()
+  if(SERVER) then return end
+  local pF = luapad.SearchFrame
+  if(not IsValid(pF)) then return end
+  local pA, tQ, sR = pF:GetSearch()
+  if(not pA) then return end
+  local nC, sE = pA:ReplaceAllMatches(tQ, sR)
+  if(sE) then luapad.SetStatus("luapad.search.error", "STAT_ER", sE); return end
+  luapad.SetStatus("luapad.search.replaced", "STAT_OK", nC, tQ.Src)
+end
+
+--[[
+ * Closes the search window together with the main frame
+ * In debug mode it is deleted, otherwise it is hidden and keeps its texts
+]]
+function luapad.CloseSearch()
+  if(SERVER) then return end
+  local pF = luapad.SearchFrame
+  if(IsValid(pF)) then pF:Close() end
+  if(not luapad.debugmode) then return end
+  if(IsValid(pF)) then pF:Remove() end
+  luapad.SearchFrame = nil
+end
+
+--[[
+ * Creates a label and a text entry on a search page
+]]
+local function luapadSetSearchEntry(pPage, sKey, nY, nW)
+  local pL = vgui.Create("DLabel", pPage)
+  pL:SetPos(8, nY)
+  pL:SetSize(80, 22)
+  pL:SetDark(true)
+  pL:SetText(language.GetPhrase("luapad.search."..sKey))
+  local pE = vgui.Create("DTextEntry", pPage)
+  pE:SetPos(92, nY)
+  pE:SetSize(nW - 100, 22)
+  pE:SetTooltip(language.GetPhrase("luapad.search."..sKey..".tip"))
+  function pE:OnKeyCodePressed(nC) -- Same keys as the editor
+    if(nC ~= KEY_F3) then return end
+    luapad.SearchNext(input.IsKeyDown(KEY_LCONTROL) or input.IsKeyDown(KEY_RCONTROL))
+    return true
+  end
+  return pE
+end
+
+--[[
+ * Creates a row of equal buttons on a search page
+ * ... > Pairs of phrase key and function
+]]
+local function luapadSetSearchButtons(pPage, nY, nW, ...)
+  local tA = {...}
+  local nB = #tA / 2
+  local nS = math.floor((nW - 16 - (nB - 1) * 5) / nB)
+  for iB = 1, nB do
+    local sK, fA = "luapad.search."..tA[2 * iB - 1], tA[2 * iB]
+    local pB = vgui.Create("DButton", pPage)
+    pB:SetPos(8 + (iB - 1) * (nS + 5), nY)
+    pB:SetSize(nS, 24)
+    pB:SetText(language.GetPhrase(sK))
+    pB:SetTooltip(language.GetPhrase(sK..".tip"))
+    function pB:DoClick() fA() end
+  end
+end
+
+--[[
+ * Opens the search window. There is only one, so it is reused when present
+ * The window is not modal and the editor can be used while it is opened
+ * sCon  > Text to search for. Defaults to the selection in the active tab
+ * sPage > The page to be shown: find (default), replace or row
+]]
+function luapad.OpenSearch(sCon, sPage)
+  if(SERVER) then return end
+  local pMain, pSheet = luapad.Frame, luapad.PropertySheet
+  if(not IsValid(pMain) or not IsValid(pSheet)) then return end
+
+  local sP = tostring(sPage or "find")
+  if(sCon == nil) then
+    local pT = pSheet:GetTabSwitch()
+    local pA = (IsValid(pT) and pT:GetTextArea() or nil)
+    sCon = (IsValid(pA) and pA:GetSelection() or "")
   end
 
-  local nR = GLOB_CONFIG.FRACGR
-  local nC, nB, nP = 16, 25, 2
-  local nK = nC -- Size of the plain search checkbox
-  local nX, nY = pSheet:GetPos()
-  local nW, nH = pSheet:GetSize()
-  local nM = (nR * nW) / 2
-  -- Browser position and size
-  local xB, yB = (nX + (nW - nM)), (nY + nB)
-  local xS, yS = nM, (nB + nC + 4 * nP)
-  -- Base panel to dock others to
-  luapad.SearchArea = vgui.Create("DPanel", luapad.Frame)
-  if(not IsValid(luapad.SearchArea)) then return end
-  luapad.SearchArea:DockPadding(nP,nP,nP,nP)
-  luapad.SearchArea:SetPos(xB, yB)
-  luapad.SearchArea:SetSize(xS, yS)
-  luapad.SearchArea:InvalidateLayout()
-
-  -- Close Button with the entire span
-  local pClose = vgui.Create("DButton", luapad.SearchArea)
-  if(not IsValid(pClose)) then return end
-  pClose:Dock(BOTTOM)
-  pClose:SetTall(nC)
-  pClose:SetText("X")
-  pClose:SetTooltip(language.GetPhrase("luapad.panel.close"))
-  function pClose:DoClick()
-    local pB = luapad.SearchArea
-    if(IsValid(pB)) then pB:Remove() end
-    luapad.SearchArea = nil
+  local pFrame = luapad.SearchFrame
+  if(IsValid(pFrame)) then
+    pFrame:SetVisible(true)
+    pFrame:MakePopup() -- Bring it above the editor
+    pFrame:ShowPage(sP, sCon); return pFrame
   end
 
-  local pText = vgui.Create("DTextEntry", luapad.SearchArea)
-  if(not IsValid(pText)) then return end
-  local xT, yT = 2, 2
-  -- The text entry gives up some width for the checkbox and its two gaps
-  local uT, vT = (xS - 8 * nP - 2 * nB - nK), nB
-  pText:SetPos(xT, yT)
-  pText:SetSize(uT, vT)
-  pText:SetText(tostring(sCon or ""))
-  pText:SetTooltip(language.GetPhrase("luapad.search.text"))
+  pFrame = vgui.Create("DFrame")
+  if(not IsValid(pFrame)) then
+    luapad.SetConsole("Failed creating the search window!", "STAT_ER"); return
+  end
+  luapad.SearchFrame = pFrame
 
-  -- Button to search backwards
-  local pPrev = vgui.Create("DButton", luapad.SearchArea)
-  if(not IsValid(pPrev)) then return end
-  local xL = (xT + pText:GetWide() + 2 * nP)
-  pPrev:SetText("<")
-  pPrev:SetTooltip(language.GetPhrase("luapad.search.prev"))
-  pPrev:SetPos(xL, yT)
-  pPrev:SetSize(nB, nB)
+  local nW, nH = 400, 270
+  local nX, nY = pMain:GetPos()
+  pFrame:SetSize(nW, nH)
+  pFrame:SetPos(math.Clamp(nX + pMain:GetWide() - nW - 40, 0, math.max(ScrW() - nW, 0)),
+                math.Clamp(nY + 90, 0, math.max(ScrH() - nH, 0)))
+  pFrame:SetTitle(language.GetPhrase("luapad.search.title"):format(GLOB_CONFIG.ADDONN[1]))
+  pFrame:SetIcon(luapad.ToIcon("find"))
+  pFrame:SetScreenLock(true)
+  pFrame:SetDeleteOnClose(false) -- F3 uses the texts when the window is closed
 
-  -- Checkbox between the buttons. When checked, the search is plain (no patterns)
-  local pPlain = vgui.Create("DCheckBox", luapad.SearchArea)
-  if(not IsValid(pPlain)) then return end
-  local xK = (xL + pPrev:GetWide() + 2 * nP)
-  local yK = (yT + math.floor((nB - nK) / 2)) -- Center vertically against the buttons
-  pPlain:SetPos(xK, yK)
-  pPlain:SetSize(nK, nK)
-  pPlain:SetValue(false)
-  pPlain:SetTooltip(language.GetPhrase("luapad.search.plain"))
+  -- Last used search and replace text
+  local tI = {Find = "", Repl = ""}
+  pFrame[GLOB_CONFIG.STORKY] = tI
+  function pFrame:GetStreamInfo()
+    return self:GetTable()[GLOB_CONFIG.STORKY]
+  end
 
-  -- Button to search forward
-  local pNext = vgui.Create("DButton", luapad.SearchArea)
-  if(not IsValid(pNext)) then return end
-  local xR = (xK + pPlain:GetWide() + 2 * nP)
-  pNext:SetText(">")
-  pNext:SetTooltip(language.GetPhrase("luapad.search.next"))
-  pNext:SetPos(xR, yT)
-  pNext:SetSize(nB, nB)
-
-  -- Searches the active text area forward or backwards (bRev)
-  local function nextSearch(bRev)
+  --[[
+   * Returns the editor of the active tab, the search query and the replacement
+   * Nothing is returned when there is no editor or text to search for
+  ]]
+  function pFrame:GetSearch()
     local pS = luapad.PropertySheet
-    if(not IsValid(pS)) then return end
-    local pA = pS:GetActiveTab()
-    if(not IsValid(pA)) then return end
-    local pT = pA:GetTextArea()
-    if(not IsValid(pT)) then return end
-    local sC = pText:GetText()
-    if(not luapad.IsHere(sC)) then return end
-    local bP = pPlain:GetChecked() -- Plain search flag
-    local tT = pT:GetTable()
-    local tS = pT:CopyPosition(tT.Start)
-    local tC = pT:CopyPosition(tT.Caret)
-    local tR, cR, cP = tT.Rows, tC[1], tC[2]
-    local mR, mS, mE, sE -- Match row, start and end. Stays nil when nothing is found
-
-    if(bRev) then
-      local sR, sP = tS[1], tS[2]
-      -- Search limit is the beginning of the selection (whichever of Start/Caret comes first)
-      if(sR < cR or (sR == cR and sP < cP)) then cR, cP = sR, sP end
-      for iR = cR, 1, -1 do
-        local sL = tR[iR]
-        local nL = #sL
-        -- On the caret row the match must end before the limit, on the rest of the rows anywhere
-        local nLim = (iR == cR) and cP or (nL + 1)
-        local lS, lE, iI = nil, nil, 1
-        while(iI <= nL) do -- Walk all the matches in the row and remember the last valid one
-          local bS, iS, iE = pcall(string.find, sL, sC, iI, bP)
-          if(not bS) then sE = tostring(iS or ""); break end
-          if(not iS or iS >= nLim) then break end
-          if(iE >= iS and iE < nLim) then lS, lE = iS, iE end -- Skip empty matches
-          iI = iS + 1 -- Advance by one so overlapping matches are not skipped
-        end
-        if(lS and lE) then
-          mR, mS, mE = iR, lS, lE
-          break -- Drop the loop
-        end
-      end
-    else
-      for iR = cR, pT:GetRownum() do
-        local sL, iI = tR[iR], cP
-        while(iI <= #sL + 1) do -- Walk the row until a non-empty match
-          local bS, iS, iE = pcall(string.find, sL, sC, iI, bP)
-          if(not bS) then sE = tostring(iS or ""); break end
-          if(not iS) then break end -- Nothing more on this row
-          if(iE >= iS) then mR, mS, mE = iR, iS, iE; break end
-          iI = iS + 1 -- Empty match: step past it and keep looking
-        end
-        if(mR or sE) then break end -- Found or pattern error
-        cP = 1 -- Start at the beginning on the next row
-      end
+    if(not IsValid(pS)) then return nil end
+    local pT = pS:GetTabSwitch()
+    if(not IsValid(pT)) then return nil end
+    local pA = pT:GetTextArea()
+    if(not IsValid(pA)) then return nil end
+    local tS, tO = self:GetStreamInfo(), {}
+    for iD = 1, #GLOB_CONFIG.VARSRC do
+      local tV = GLOB_CONFIG.VARSRC[iD]
+      tO[tV[1]] = tV[2]:GetBool()
     end
-
-    if(sE) then
-      luapad.SetStatus("luapad.search.error", "STAT_ER", sE)
-    elseif(mR) then -- The thing is found so move the caret to mark it
-      tS[1], tC[1], tS[2], tC[2] = mR, mR, mS, (mE + 1); pT:SetCaret(tC, tS)
-      luapad.SetStatus("luapad.search.found", "STAT_OK", sC, mR, mS, mE)
-    elseif(bRev) then -- Nothing found backwards, so go to the end of the text
-      local iL = pT:GetRownum()
-      local nE = #tR[iL] + 1
-      luapad.SetStatus("luapad.search.start", "STAT_OK", sC)
-      tS[1], tC[1], tS[2], tC[2] = iL, iL, nE, nE; pT:SetCaret(tC, tS)
-    else -- Nothing found forward, so go to the beginning of the text
-      luapad.SetStatus("luapad.search.end", "STAT_OK", sC)
-      tS[1], tC[1], tS[2], tC[2] = 1, 1, 1, 1; pT:SetCaret(tC, tS)
-    end
+    local tQ = pA:GetSearchQuery(tS.Find, tO)
+    if(not tQ) then return nil end
+    return pA, tQ, tS.Repl
   end
 
-  function pPrev:DoClick() nextSearch(true) end
-  function pNext:DoClick() nextSearch(false) end
+  local tPage = {} -- Tab and the entry to be focused for every page
+  local nP = nW - 28 -- Page width without the sheet padding
+  local pTabs = vgui.Create("DPropertySheet", pFrame)
+  pTabs:SetPos(5, 28)
+  pTabs:SetSize(nW - 10, 160)
+  pTabs:SetFadeTime(0)
+  local function addPage(sKey, sIco)
+    local pPage = vgui.Create("DPanel", pTabs)
+    local sN = language.GetPhrase("luapad.search.page."..sKey)
+    tPage[sKey] = {Tab = pTabs:AddSheet(sN, pPage, luapad.ToIcon(sIco), false, false).Tab}
+    return pPage
+  end
 
-  -- Create closures so the file text area can access the search
-  function luapad.SearchArea:GetTextArea() return pText end
-  function luapad.SearchArea:GetButtonNext() return pNext end
-  function luapad.SearchArea:GetButtonPrev() return pPrev end
-  function luapad.SearchArea:GetCheckPlain() return pPlain end
-  function luapad.SearchArea:GetSearchClose() return pClose end
+  local function findNext() luapad.SearchNext(false) end
+  local function findPrev() luapad.SearchNext(true) end
 
-  return pText
+  -- Find page
+  local pPage = addPage("find", "find")
+  local pFind = luapadSetSearchEntry(pPage, "text", 8, nP)
+  tPage.find.Entry = pFind
+  luapadSetSearchButtons(pPage, 92, nP,
+    "prev", findPrev, "next", findNext, "total", luapad.SearchCount)
+
+  -- Replace page
+  local pPage = addPage("replace", "text_replace")
+  local pFrep = luapadSetSearchEntry(pPage, "text", 8, nP)
+  local pRepl = luapadSetSearchEntry(pPage, "with", 36, nP)
+  tPage.replace.Entry = pFrep
+  luapadSetSearchButtons(pPage, 64, nP,
+    "prev", findPrev, "next", findNext, "total", luapad.SearchCount)
+  luapadSetSearchButtons(pPage, 92, nP,
+    "replace", luapad.SearchReplace, "replall", luapad.SearchReplaceAll)
+
+  -- Go to row page
+  local pPage = addPage("row", "text_linespacing")
+  local pRow = luapadSetSearchEntry(pPage, "row", 8, nP)
+  local function goToRow() luapad.GoToLine(nil, pRow:GetText()) end
+  pRow:SetNumeric(true)
+  pRow.OnEnter = goToRow
+  tPage.row.Entry = pRow
+  luapadSetSearchButtons(pPage, 92, nP, "goto", goToRow)
+
+  -- Both pages use the same text
+  function pFind:OnChange() tI.Find = self:GetText(); pFrep:SetText(tI.Find) end
+  function pFrep:OnChange() tI.Find = self:GetText(); pFind:SetText(tI.Find) end
+  function pRepl:OnChange() tI.Repl = self:GetText() end
+
+  -- Enter drops the focus by default. Take it back to continue the search
+  local function findEnter(self)
+    local bS = (input.IsKeyDown(KEY_LSHIFT) or input.IsKeyDown(KEY_RSHIFT))
+    if(luapad.IsHere(tI.Find)) then luapad.SearchNext(bS) end
+    self:RequestFocus()
+  end
+  pFind.OnEnter, pFrep.OnEnter = findEnter, findEnter
+  function pRepl:OnEnter() luapad.SearchReplace(); self:RequestFocus() end
+
+  -- Options shared between the pages. Remembered by the client
+  local pOpts = vgui.Create("DPanel", pFrame)
+  pOpts:SetPos(5, 192)
+  pOpts:SetSize(nW - 10, nH - 197)
+  for iD = 1, #GLOB_CONFIG.VARSRC do
+    local sN = GLOB_CONFIG.VARSRC[iD][2]:GetName()
+    local sK = "luapad.search."..sN:gsub("^"..GLOB_CONFIG.ADDONN[2].."_", "")
+    local pC = vgui.Create("DCheckBoxLabel", pOpts)
+    pC:SetPos(10 + ((iD - 1) % 2) * (nW / 2), 12 + math.floor((iD - 1) / 2) * 28)
+    pC:SetText(language.GetPhrase(sK))
+    pC:SetDark(true)
+    pC:SetConVar(sN)
+    pC:SetTooltip(language.GetPhrase(sK..".tip"))
+    pC:SizeToContents()
+  end
+
+  function pFrame:ShowPage(sKey, sCon)
+    -- The search works with single rows. Keep the previous text otherwise
+    if(luapad.IsHere(sCon) and not sCon:find("\n", 1, true)) then tI.Find = sCon end
+    local tP = (tPage[sKey] or tPage.find)
+    pFind:SetText(tI.Find); pFrep:SetText(tI.Find)
+    pTabs:SetActiveTab(tP.Tab)
+    tP.Entry:RequestFocus()
+    tP.Entry:SelectAllText(true)
+  end
+
+  pFrame:MakePopup()
+  pFrame:ShowPage(sP, sCon)
+
+  return pFrame
 end
 
 --[[

@@ -2020,6 +2020,235 @@ function PANEL:SetSelection(text)
   self:SetCaret(self:SetArea(self:Selection(), text))
 end
 
+--[[
+ * Converts text for a search ignoring the letter case
+ * The byte length never changes, so the positions match the original
+ * Cyrillic is handled as well, because `string.lower` works for ASCII only
+]]
+local function searchFold(sT)
+  local sT = string.lower(sT)
+  if(not string.find(sT, "\208", 1, true)) then return sT end
+  return (string.gsub(sT, "\208([\128-\175])", function(sC)
+    local nC = string.byte(sC)
+    if(nC <= 143) then return "\209"..string.char(nC + 16) end
+    if(nC <= 159) then return "\208"..string.char(nC + 32) end
+    return "\209"..string.char(nC - 32)
+  end))
+end
+
+--[[
+ * Converts a Lua pattern so its letters match both cases
+ * The searched text is not changed, so the captures keep their case
+ * Arguments of `%bxy` and letters that are not ASCII remain case sensitive
+]]
+local function searchFoldPattern(sP)
+  local tO, iP, nP, bS = {}, 1, string.len(sP), false
+  while(iP <= nP) do
+    local sC = string.sub(sP, iP, iP)
+    if(sC == "%") then
+      local sN = string.sub(sP, iP + 1, iP + 1)
+      if(sN == "b" and not bS) then -- Keep both delimiters
+        table.insert(tO, string.sub(sP, iP, iP + 3)); iP = iP + 4
+      else -- The classes for upper and lower case match every letter
+        if(sN == "u" or sN == "l") then sN = "a" end
+        if(sN == "U" or sN == "L") then sN = "A" end
+        table.insert(tO, sC..sN); iP = iP + 2
+      end
+    elseif(not bS and sC == "[") then
+      bS = true -- A bracket right after the start belongs to the set
+      local sH = string.match(sP, "^%[%^?%]?", iP)
+      table.insert(tO, sH); iP = iP + string.len(sH)
+    elseif(bS and sC == "]") then
+      bS = false; table.insert(tO, sC); iP = iP + 1
+    elseif(bS and string.find(sP, "^%a%-%a", iP)) then -- Range in a set
+      local sR = string.sub(sP, iP, iP + 2)
+      table.insert(tO, sR..string.lower(sR)..string.upper(sR)); iP = iP + 3
+    elseif(string.find(sC, "%a")) then
+      local sB = string.lower(sC)..string.upper(sC)
+      table.insert(tO, bS and sB or ("["..sB.."]")); iP = iP + 1
+    else
+      table.insert(tO, sC); iP = iP + 1
+    end
+  end
+  return table.concat(tO)
+end
+
+--[[
+ * Prepares a search query used by the other search methods
+ * sC > The text or the pattern being searched
+ * tO > Options: Case (match case), Word (whole word),
+ *      Wrap (wrap around), Patt (use Lua patterns)
+]]
+function PANEL:GetSearchQuery(sC, tO)
+  local sC, tO = tostring(sC or ""), (tO or {})
+  if(sC == "") then return nil end
+  local tQ = {Src = sC, Find = sC, Fold = false,
+    Word = tobool(tO.Word), Wrap = tobool(tO.Wrap), Patt = tobool(tO.Patt)}
+  if(not tobool(tO.Case)) then
+    if(tQ.Patt) then tQ.Find = searchFoldPattern(sC)
+    else tQ.Find, tQ.Fold = searchFold(sC), true end
+  end
+  tQ.Head = (tQ.Patt and string.sub(sC, 1, 1) == "^")
+  return tQ
+end
+
+--[[
+ * Finds the next match in a row. Empty matches are skipped
+ * sL > The row text
+ * tQ > Search query
+ * iI > Column to start from
+ * Returns: Match table {start, end, captures...}, error message
+]]
+function PANEL:FindInRow(sL, tQ, iI)
+  local iI, nL = (iI or 1), string.len(sL)
+  local sT = (tQ.Fold and searchFold(sL) or sL)
+  while(iI <= nL) do
+    -- The anchor is the row start and not the column where the search begins
+    if(tQ.Head and iI > 1) then return nil end
+    local tM = {pcall(string.find, sT, tQ.Find, iI, not tQ.Patt)}
+    if(not tM[1]) then return nil, tostring(tM[2] or "") end
+    local iS, iE = tM[2], tM[3]
+    if(not iS) then return nil end
+    local bM = (iE >= iS)
+    if(bM and tQ.Patt) then -- Do not split a UTF-8 character
+      local nB, nE = string.byte(sL, iS - 1), string.byte(sL, iE)
+      if(iS > 1 and nB >= 128 and self:IsInsideChar(sL, iS)) then bM = false end
+      if(nE >= 128 and self:IsInsideChar(sL, iE + 1)) then bM = false end
+    end
+    if(bM and tQ.Word) then -- Other alphabets count as word characters
+      local sW = "^[%w_\128-\255]"
+      if(iS > 1 and string.find(sL, sW, iS - 1) and string.find(sL, sW, iS)) then bM = false end
+      if(iE < nL and string.find(sL, sW, iE) and string.find(sL, sW, iE + 1)) then bM = false end
+    end
+    if(bM) then table.remove(tM, 1); return tM end
+    iI = iS + 1
+  end
+  return nil
+end
+
+--[[
+ * Finds the match after the selection or the one before it
+ * tQ > Search query
+ * bR > Search backwards
+ * Returns: Row, match table, flag for going around the file, error message
+]]
+function PANEL:FindMatch(tQ, bR)
+  local tA, tB = self:MakeSelection(self:Selection())
+  local tC = (bR and tA or tB)
+  local nR, iR = self:GetRownum(), tC[1]
+  for iD = 0, (tQ.Wrap and nR or (bR and (iR - 1) or (nR - iR))) do
+    local iC = ((iR - 1 + (bR and -iD or iD)) % nR) + 1
+    local bW = (bR and (iD >= iR) or (not bR and (iD > nR - iR)))
+    local sL, tF = self.Rows[iC], nil
+    if(bR) then -- Keep the last match which ends before the limit
+      local nM = ((iD == 0) and tC[2] or (string.len(sL) + 1))
+      local tM, sE = self:FindInRow(sL, tQ, 1)
+      while(tM and tM[2] < nM) do
+        tF = tM; tM, sE = self:FindInRow(sL, tQ, tM[2] + 1)
+      end
+      if(sE) then return nil, nil, nil, sE end
+    else
+      local tM, sE = self:FindInRow(sL, tQ, (iD == 0) and tC[2] or 1)
+      if(sE) then return nil, nil, nil, sE end
+      tF = tM
+    end
+    if(tF) then return iC, tF, bW end
+  end
+  return nil
+end
+
+--[[
+ * Counts all the matches in the text
+ * Returns: Matches count, error message
+]]
+function PANEL:CountMatches(tQ)
+  local nC = 0
+  for iR = 1, self:GetRownum() do
+    local sL = self.Rows[iR]
+    local tM, sE = self:FindInRow(sL, tQ, 1)
+    while(tM) do nC = nC + 1
+      tM, sE = self:FindInRow(sL, tQ, tM[2] + 1)
+    end
+    if(sE) then return nil, sE end
+  end
+  return nC
+end
+
+--[[
+ * Creates the text which replaces a match. When patterns are used
+ * %0 is the whole match, %1 to %9 are the captures and %% is a percent sign
+ * Returns: Replacement text, error message
+]]
+function PANEL:GetReplacement(sL, tQ, tM, sR)
+  if(not tQ.Patt) then return sR end
+  local sE, sA = nil, string.sub(sL, tM[1], tM[2])
+  local sO = string.gsub(sR, "%%(.?)", function(sC)
+    local nC = tonumber(sC)
+    if(not nC) then return sC end
+    if(nC == 0 or (nC == 1 and tM[3] == nil)) then return sA end
+    if(tM[nC + 2] == nil) then sE = "invalid capture index %"..sC; return "" end
+    return tostring(tM[nC + 2])
+  end)
+  if(sE) then return nil, sE end
+  return sO
+end
+
+--[[
+ * Replaces the selection when it is a match of the query
+ * Returns: Flag for a replaced text, error message
+]]
+function PANEL:ReplaceMatch(tQ, sR)
+  if(not self:HasSelection()) then return false end
+  local tA, tB = self:MakeSelection(self:Selection())
+  if(tA[1] ~= tB[1]) then return false end
+  local sL = self.Rows[tA[1]]
+  local tM, sE = self:FindInRow(sL, tQ, tA[2])
+  if(sE) then return false, sE end
+  if(not tM or tM[1] ~= tA[2] or tM[2] ~= tB[2] - 1) then return false end
+  local sN, sE = self:GetReplacement(sL, tQ, tM, sR)
+  if(not sN) then return false, sE end
+  self:SetSelection(sN)
+  return true
+end
+
+--[[
+ * Replaces all the matches in the text. Registers as one undo step
+ * The row count does not change, so the bookmarks stay on their rows
+ * Returns: Replaced matches count, error message
+]]
+function PANEL:ReplaceAllMatches(tQ, sR)
+  local tR, nC = self:GetTable().Rows, 0
+  local tN, iF, iL = {}, nil, nil -- New rows, first and last changed row
+  for iR = 1, self:GetRownum() do
+    local sL, tO, iP = tR[iR], {}, 1
+    local tM, sE = self:FindInRow(sL, tQ, 1)
+    while(tM) do
+      local sN, sF = self:GetReplacement(sL, tQ, tM, sR)
+      if(not sN) then return nil, sF end
+      table.insert(tO, string.sub(sL, iP, tM[1] - 1))
+      table.insert(tO, sN)
+      nC, iP = (nC + 1), (tM[2] + 1)
+      tM, sE = self:FindInRow(sL, tQ, iP)
+    end
+    if(sE) then return nil, sE end -- Nothing has been changed yet
+    table.insert(tO, string.sub(sL, iP))
+    tN[iR] = table.concat(tO)
+    if(tN[iR] ~= sL) then iF = (iF or iR); iL = iR end
+  end
+  if(not iF) then return nC end -- Keep the undo stack clean
+
+  local tC = self:CopyPosition(self.Caret)
+  local tA = {{iF, 1}, {iL, string.len(tR[iL]) + 1}}
+  self:SetArea(tA, table.concat(tN, TOKEN_CLASSIFY.EOL.I, iF, iL))
+  -- Keep the caret on the same row
+  local nE = math.min(tC[2], string.len(self.Rows[tC[1]]) + 1)
+  self:SetCaret({tC[1], self:SnapColumn(tC[1], nE, -1)})
+  -- Undo returns the caret to where it was before the replacement
+  local tU = self.Undo[#self.Undo]
+  if(tU) then tU[3], tU[4] = tC, self:CopyPosition(self.Caret) end
+  return nC
+end
+
 function PANEL:GetSystemEOL()
   local tO = TOKEN_CLASSIFY.OSE
   if(system.IsOSX()) then return tO.M end
@@ -2211,13 +2440,7 @@ function PANEL:CustomOnKeyCodePressed(code)
     elseif (code == KEY_F5) then
       self:ConvertCase(shift); return true
     elseif (code == KEY_F3) then
-      local pS = luapad.SearchArea
-      if(IsValid(pS)) then
-        local pB = pS:GetButtonPrev()
-        if(IsValid(pB)) then pB:DoClick() end
-      else
-        luapad.OpenSearch(self:GetSelection())
-      end; return true
+      luapad.SearchNext(true); return true
     elseif(code == KEY_F4) then
       luapad.CloseTabActive(); return true
     end
@@ -2237,11 +2460,7 @@ function PANEL:CustomOnKeyCodePressed(code)
   elseif (code == KEY_F2) then
     self:SwitchBookMark(); return true
   elseif (code == KEY_F3) then
-    local pS = luapad.SearchArea
-    if(IsValid(pS)) then
-      local pB = pS:GetButtonNext()
-      if(IsValid(pB)) then pB:DoClick() end
-    end; return true
+    luapad.SearchNext(false); return true
   end
 end
 
@@ -2285,6 +2504,8 @@ function PANEL:CustomOnKeyCodeTyped(code)
       luapad.NewTab()
     elseif (code == KEY_F) then
       luapad.OpenSearch(self:GetSelection())
+    elseif (code == KEY_H) then
+      luapad.OpenSearch(self:GetSelection(), "replace")
     elseif (code == KEY_UP) then
       self.Scroll[1] = math.max(self.Scroll[1] - 1, 1)
       self.ScrollBar:SetScroll(self.Scroll[1] - 1)
