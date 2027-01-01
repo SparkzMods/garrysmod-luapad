@@ -12,8 +12,15 @@ local function istype(s) return function(v) return type(v) == s end end
 isbool, isnumber, isstring = istype("boolean"), istype("number"), istype("string")
 istable, isfunction = istype("table"), istype("function")
 function tobool(v) return not (v == nil or v == false or v == 0 or v == "0" or v == "false") end
-function IsValid(v) return (type(v) == "table" and v.__valid == true) end
-function Color(r, g, b, a) return {r = r, g = g, b = b, a = a or 255} end
+function IsValid(v)
+  if(type(v) ~= "table") then return false end
+  if(v.__valid ~= nil) then return v.__valid end
+  return (isfunction(v.IsValid) and v:IsValid() or false)
+end
+local tColor = {} -- Methods of every color
+function tColor:Unpack() return self.r, self.g, self.b, self.a end
+function tColor:SetUnpacked(r, g, b, a) self.r, self.g, self.b, self.a = r, g, b, a end
+function Color(r, g, b, a) return setmetatable({r = r, g = g, b = b, a = a or 255}, {__index = tColor}) end
 function IsColor(v) return (istable(v) and v.r ~= nil) end
 color_white, color_black = Color(255, 255, 255), Color(0, 0, 0)
 
@@ -22,6 +29,7 @@ function math.Clamp(x, a, b) return math.max(a, math.min(b, x)) end
 function table.Empty(t) for k in pairs(t) do t[k] = nil end end
 function table.IsEmpty(t) return next(t) == nil end
 function table.GetKeys(t) local r = {}; for k in pairs(t) do table.insert(r, k) end; return r end
+function table.ClearKeys(t) local r = {}; for _, v in pairs(t) do table.insert(r, v) end; return r end
 function table.Copy(t) local r = {}; for k, v in pairs(t) do r[k] = (istable(v) and table.Copy(v) or v) end; return r end
 function table.Pack(...) return {...}, select("#", ...) end
 function string.Trim(s) return s:match("^%s*(.-)%s*$") end
@@ -61,15 +69,21 @@ include, AddCSLuaFile, RunConsoleCommand, SetClipboardText, MsgC = none, none, n
 RealTime, CurTime = function() return 0 end, function() return 0 end
 ScrW, ScrH = function() return M.Width end, function() return M.Height end
 
-function CreateConVar(n, d) local o = {v = tostring(d)}; M.Vars[n] = o
+function CreateConVar(n, d, _, _, nL, nH) local o = {v = tostring(d)}; M.Vars[n] = o
   function o:GetString() return o.v end
   function o:GetFloat() return tonumber(o.v) or 0 end
   function o:GetInt() return math.floor(o:GetFloat()) end
   function o:GetBool() return o:GetFloat() ~= 0 end
   function o:GetName() return n end
+  function o:GetMin() return nL end
+  function o:GetMax() return nH end
   function o:SetString(s) o.v = tostring(s) end
   return o end
 function GetConVar(n) return M.Vars[n] end
+function CompileString(s, n, b) local f, e = loadstring(s, "@"..n) -- Returns the error when it is not thrown
+  if(not f and b ~= false) then error(e, 2) end; return f or e end
+function PrintTable() end
+function FindMetaTable(s) return s == "Entity" and {GetPos = none} or nil end
 
 ---------------- PANELS ----------------
 local P = {} -- Methods of every panel
@@ -120,11 +134,32 @@ function DermaMenu() -- The last opened menu is used by the tests
   function M.Menu:AddOption(s, f) local o = vgui.Create("DMenuOption", self)
     o:SetText(s); o.DoClick = f; o.SetImage = function(_, i) o.Image = i end
     table.insert(self.Options, o); return o end
+  function M.Menu:AddSubMenu(s) local o, m = self:AddOption(s), vgui.Create("DMenu", self)
+    m.Options, m.AddOption, m.AddSubMenu, o.Sub = {}, self.AddOption, self.AddSubMenu, m; return m, o end
   return M.Menu end
 
 ---------------- CONTROL ----------------
-function M.Reset(tP) -- Starts with a new game
-  CLIENT, SERVER, luapad = true, false, nil
+-- Libraries which are not present on the server
+local tClient = {surface = surface, draw = draw, gui = gui, chat = chat, language = language, input = input, vgui = vgui,
+  DermaMenu = DermaMenu, SetClipboardText = SetClipboardText, ScrW = ScrW, ScrH = ScrH}
+--[[
+ * Starts with a new game
+ * tP > Translated phrases
+ * fR > Reads a repository file. When present the game is a dedicated server
+]]
+function M.Reset(tP, fR)
+  CLIENT, SERVER, luapad = (fR == nil), (fR ~= nil), nil
+  for k, v in pairs(tClient) do if(CLIENT) then _G[k] = v else _G[k] = nil end end
+  game.SinglePlayer, game.IsDedicated = function() return CLIENT end, function() return SERVER end
+  file.Read = function(n, p) return fR and p == "LUA" and fR("lua/"..n) or nil end
+  file.Time, file.Write, file.CreateDir = function() return 0 end, none, none
+  local tH, tI, nI = {}, {}, 0
+  function hook.Add(e, n, f) tH[e] = tH[e] or {}; tH[e][n] = f end
+  function hook.GetTable() return tH end
+  function util.AddNetworkString(s) nI = nI + 1; tI[s] = nI; return nI end
+  function util.NetworkStringToID(s) return tI[s] or 0 end
+  net.Receivers = {}
+  function net.Receive(s, f) net.Receivers[s:lower()] = f end
   M.Keys, M.Vars, M.Panels, M.Class, M.Phrases, M.Focus = {}, {}, {}, {}, (tP or {}), nil
   CreateConVar("sv_allowcslua", 0)
 end

@@ -3,7 +3,7 @@ local T = ...
 local bc = require("jit.bc")
 -- Provided by the game. Add a name here only when it really exists there
 local tKnow = {}
-for s in ([[CLIENT SERVER GAMEMODE luapad CompileString FILL FindMetaTable LEFT LocalPlayer TOP derma player]]):gmatch("%S+") do tKnow[s] = true end
+for s in ([[CLIENT SERVER GAMEMODE luapad FILL FindMetaTable LEFT LocalPlayer TOP derma player]]):gmatch("%S+") do tKnow[s] = true end
 local function Globals(sN) -- Returns the global names being read and written
   local fN = assert(loadstring(T.Read(sN), "@"..sN)); local tR, tW, tO = {}, {}, {}
   bc.dump(fN, {write = function(_, ...) for _, s in ipairs({...}) do table.insert(tO, s) end end,

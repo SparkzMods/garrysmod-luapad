@@ -24,6 +24,7 @@ full localization. Code execution stays restricted to the people who should have
  * Find the next (`F3`) and previous (`Ctrl + F3`) match, even when the search window is closed
  * Bookmarks (`Ctrl + F2` to toggle, `F2` to jump) that follow the text when lines are added or removed
  * Go to row, trim trailing or leading spaces, block indent and upper / lower case conversion (`Ctrl + F5`)
+ * Edit menus for trimming, tabs and spaces, title / camel / snake / kebab case, removing, ordering and sorting lines
  * Links in the code can be opened in the Steam overlay from the context menu
 
 ### Code execution

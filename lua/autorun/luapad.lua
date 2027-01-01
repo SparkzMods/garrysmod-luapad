@@ -45,6 +45,43 @@ local GLOB_CONFIG = {
     ["type"] = function(pT, tS) return (tS.Name:match("%.([^%.]+)$") or ""):lower() end,
     ["size"] = function(pT, tS) return pT:GetContents():len() end
   },
+  EDTMEN = { -- Edit menus for left and right click. The action receives the editor and the Shift state
+    L = {
+      {Key = "blank", Icon = "text_indent",
+        {Key = "trail",    Icon = "text_align_left",     Act = function(pA, bS) pA:TrimSpaces() end},
+        {Key = "lead",     Icon = "text_align_right",    Act = function(pA, bS) pA:TrimSpaces(true) end},
+        {Key = "both",     Icon = "text_align_center",   Act = function(pA, bS) pA:TrimSpaces(false, true) end},
+        {Key = "eol",      Icon = "text_align_justify",  Act = function(pA, bS) pA:JoinLines() end},
+        {Key = "untab",    Icon = "text_indent_remove",  Act = function(pA, bS) pA:ConvertBlanks(false, bS) end},
+        {Key = "tab",      Icon = "text_indent",         Act = function(pA, bS) pA:ConvertBlanks(true, bS) end}
+      },
+      {Key = "case", Icon = "text_smallcaps",
+        {Key = "title",    Icon = "text_heading_1",      Act = function(pA, bS) return pA:ConvertCase("title") end},
+        {Key = "upper",    Icon = "text_uppercase",      Act = function(pA, bS) return pA:ConvertCase("upper") end},
+        {Key = "lower",    Icon = "text_lowercase",      Act = function(pA, bS) return pA:ConvertCase("lower") end},
+        {Key = "invert",   Icon = "text_dropcaps",       Act = function(pA, bS) return pA:ConvertCase("invert") end},
+        {Key = "camell",   Icon = "text_letterspacing",  Act = function(pA, bS) return pA:ConvertCase("camell") end},
+        {Key = "camelu",   Icon = "text_kerning",        Act = function(pA, bS) return pA:ConvertCase("camelu") end},
+        {Key = "snake",    Icon = "text_underline",      Act = function(pA, bS) return pA:ConvertCase("snake") end},
+        {Key = "kebab",    Icon = "text_strikethrough",  Act = function(pA, bS) return pA:ConvertCase("kebab") end},
+        {Key = "random",   Icon = "text_allcaps",        Act = function(pA, bS) return pA:ConvertCase("random") end}
+      }
+    },
+    R = {
+      {Key = "order", Icon = "text_list_bullets",
+        {Key = "copies",   Icon = "page_copy",           Act = function(pA, bS) pA:RemoveLines() end},
+        {Key = "empty",    Icon = "page_delete",         Act = function(pA, bS) pA:RemoveLines(true) end},
+        {Key = "reverse",  Icon = "arrow_switch",        Act = function(pA, bS) pA:OrderLines() end},
+        {Key = "random",   Icon = "arrow_refresh",       Act = function(pA, bS) pA:OrderLines(true) end}
+      },
+      {Key = "sort", Icon = "text_list_numbers",
+        {Key = "textasc",  Icon = "arrow_down",          Act = function(pA, bS) pA:SortLines(false, bS and "fold" or "text") end},
+        {Key = "textdesc", Icon = "arrow_up",            Act = function(pA, bS) pA:SortLines(true, bS and "fold" or "text") end},
+        {Key = "numasc",   Icon = "arrow_down",          Act = function(pA, bS) pA:SortLines(false, bS and "integer" or "number") end},
+        {Key = "numdesc",  Icon = "arrow_up",            Act = function(pA, bS) pA:SortLines(true, bS and "integer" or "number") end}
+      }
+    }
+  },
   CFLAGS = bit.bor(FCVAR_ARCHIVE, FCVAR_PRINTABLEONLY),
   RFLAGS = bit.bor(FCVAR_ARCHIVE, FCVAR_PRINTABLEONLY, FCVAR_REPLICATED, FCVAR_NOTIFY)
 }
@@ -816,6 +853,8 @@ local function luapadSetSyntaxGlobals(bForce)
           fS:Write(sI:format(vK))
           fS:Write(sV:format("f"))
           fS:Write("\n")
+          -- A method with the same name must not replace the global function
+          if(iD == 0) then tMeta[vK] = true end
         elseif(istable(vE)) then
           if(not table.IsEmpty(vE) and not tX[vO]) then
             if(bH) then bH = false
@@ -823,6 +862,7 @@ local function luapadSetSyntaxGlobals(bForce)
               fS:Write(sH:format(sB))
               fS:Write("\n")
             end
+            if(iD == 0) then tMeta[vK] = true end -- The same for a library
             exportSyntax(sB..sI:format(vK), vE, iD + 1, vO)
           end
         elseif(string.upper(vK) == vK and vK:match(sP)) then
@@ -1607,7 +1647,8 @@ function luapad.Toggle()
   luapad.AddToolbarItem("luapad.toolbar.tip.save"      , "disk"       , luapad.SaveScript, luapad.SaveAll)
   luapad.AddToolbarItem("luapad.toolbar.tip.saveas"    , "page_save"  , luapad.SaveAsScript)
   luapad.AddToolbarSpacer()
-  luapad.AddToolbarItem("luapad.toolbar.tip.search" , "find"            , function() luapad.OpenSearch() end, function() luapad.OpenSearch(nil, "replace") end)
+  luapad.AddToolbarItem("luapad.toolbar.tip.search" , "find"            , luapad.OpenSearch, function() luapad.OpenSearch(nil, "replace") end)
+  luapad.AddToolbarItem("luapad.toolbar.tip.edit"   , "script_edit"     , luapad.OpenEditMenu    , luapad.OpenOrderMenu)
   luapad.AddToolbarItem("luapad.toolbar.tip.execute", "script_lightning", luapad.RunScriptClient , luapad.OpenExecuteMenu)
   luapad.AddToolbarItem("luapad.toolbar.tip.refresh", "page_refresh"    , luapad.RefreshTabActive, luapad.OpenRefreshMenu)
   luapad.AddToolbarItem("luapad.toolbar.tip.close"  , "page_delete"     , luapad.CloseTabActive  , luapad.OpenCloseMenu)
@@ -3493,6 +3534,60 @@ function luapad.OpenSortMenu()
       luapad.SortTabs(sKey, true)
     end):SetImage(luapad.ToIcon("arrow_up"))
   end
+  pMenu:Open()
+end
+
+--[[
+ * Attaches the edit options to a menu as they are described in the configuration
+ * pMenu > The menu being populated
+ * tM    > Menu description with groups of options
+ * vTre  > The tab the options apply to
+]]
+local function luapadAttachEditMenu(pMenu, tM, vTre)
+  if(SERVER) then return end
+  local pS = luapad.PropertySheet
+  if(not IsValid(pS)) then return end
+  if(not IsValid(pMenu)) then return end
+  local pT = pS:GetTabSwitch(vTre)
+  if(not IsValid(pT)) then return end
+  for iG = 1, #tM do
+    local tG = tM[iG]
+    local sG = "luapad.menu.edit."..tG.Key
+    local pIn, pOp = pMenu:AddSubMenu(language.GetPhrase(sG))
+    pOp:SetImage(luapad.ToIcon(tG.Icon))
+    for iD = 1, #tG do
+      local tO = tG[iD]
+      local sK = sG.."."..tO.Key
+      local pO = pIn:AddOption(language.GetPhrase(sK), function()
+        local pA = (IsValid(pT) and pT:GetTextArea() or nil)
+        if(not IsValid(pA)) then return end
+        local bS = (input.IsKeyDown(KEY_LSHIFT) or input.IsKeyDown(KEY_RSHIFT))
+        if(tO.Act(pA, bS) == false) then
+          luapad.SetStatus("luapad.edit.select", "STAT_WR")
+        end
+        pA:RequestFocus()
+      end)
+      pO:SetImage(luapad.ToIcon(tO.Icon))
+      pO:SetTooltip(language.GetPhrase(sK..".tip"))
+    end
+  end
+end
+
+function luapad.OpenEditMenu(vTre)
+  if(SERVER) then return end
+  local pMenu = DermaMenu()
+  if(not IsValid(pMenu)) then return end
+  pMenu:SetPos(gui.MousePos())
+  luapadAttachEditMenu(pMenu, GLOB_CONFIG.EDTMEN.L, vTre)
+  pMenu:Open()
+end
+
+function luapad.OpenOrderMenu(vTre)
+  if(SERVER) then return end
+  local pMenu = DermaMenu()
+  if(not IsValid(pMenu)) then return end
+  pMenu:SetPos(gui.MousePos())
+  luapadAttachEditMenu(pMenu, GLOB_CONFIG.EDTMEN.R, vTre)
   pMenu:Open()
 end
 

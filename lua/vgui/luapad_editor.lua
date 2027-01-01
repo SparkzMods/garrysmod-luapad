@@ -118,6 +118,9 @@ local TOKEN_CLASSIFY = {
     -- Operators with three characters
     ["..."] = true -- Varargs
   },
+  -- Operators from the list above which access a name and its kind from the syntax list
+  -- The kind in the syntax list is used when the name is not after such an operator
+  IDX = {[":"] = "m", ["."] = "f"}, -- Is this token a method or function call
   SKP = {E = "%s+", A = ".*$", W = "^[%w_]$"}, -- Skip characters
   OSE = {W = "\r\n", L = "\n", M = "\r"}, -- System EOLs
   EOL = {E = "[\r\n]+", I = "\n", N = "\r\n?"}, -- General pattern for splitting
@@ -158,6 +161,156 @@ for iF = 1, #FONT_SIZE.Size do
   local sB = FONT_SIZE.Form:format(FONT_SIZE.Name, "B", iS)
   surface.CreateFont(sR, {font = FONT_SIZE.Base, size = iS, weight = 400})
   surface.CreateFont(sB, {font = FONT_SIZE.Base, size = iS, weight = 800})
+end
+
+--[[
+ * Letter case conversion which handles ASCII and cyrillic letters
+ * `string.lower` and `string.upper` work for ASCII only
+ * The byte length never changes, so the positions match the original
+]]
+local function textLower(sT)
+  local sT = string.lower(sT)
+  if(not string.find(sT, "\208", 1, true)) then return sT end
+  return (string.gsub(sT, "\208([\128-\175])", function(sC)
+    local nC = string.byte(sC)
+    if(nC <= 143) then return "\209"..string.char(nC + 16) end
+    if(nC <= 159) then return "\208"..string.char(nC + 32) end
+    return "\209"..string.char(nC - 32)
+  end))
+end
+
+local function textUpper(sT)
+  local sT = string.upper(sT)
+  if(not string.find(sT, "[\208\209]")) then return sT end
+  return (string.gsub(sT, "([\208\209])([\128-\191])", function(sL, sC)
+    local nC = string.byte(sC)
+    if(sL == "\208") then
+      return (nC >= 176 and sL..string.char(nC - 32) or nil)
+    end
+    if(nC <= 143) then return "\208"..string.char(nC + 32) end
+    if(nC <= 159) then return "\208"..string.char(nC - 16) end
+    return nil -- Not a letter with a different case
+  end))
+end
+
+local TEXT_PATTERN = {
+  C = ".[\128-\191]*", -- Single UTF-8 character. Wrong bytes are kept as well
+  W = "[%w_\128-\255]+", -- Word with underscores
+  T = "[%w\128-\255][%w'\128-\255]*" -- Word of a title
+}
+
+--[[
+ * Splits a word on separators and where the letter case changes
+ * `HTMLParser_v2-beta` is split to `HTML`, `Parser`, `v2` and `beta`
+]]
+local function splitWord(sW)
+  local tC, tP, sP = {}, {}, ""
+  for sC in string.gmatch(sW, TEXT_PATTERN.C) do table.insert(tC, sC) end
+  for iC = 1, #tC do
+    local sC, sL, sN = tC[iC], tC[iC - 1], tC[iC + 1]
+    if(sC == "_" or sC == "-") then
+      if(sP ~= "") then table.insert(tP, sP); sP = "" end
+    else
+      if(sP ~= "" and textLower(sC) ~= sC) then -- Uppercase letter
+        local bL = (textLower(sL) == sL) -- After a lowercase letter or a number
+        local bN = (sN ~= nil and textUpper(sN) ~= sN) -- The last one of an abbreviation
+        if(bL or bN) then table.insert(tP, sP); sP = "" end
+      end
+      sP = sP..sC
+    end
+  end
+  if(sP ~= "") then table.insert(tP, sP) end
+  return tP
+end
+
+local function textTitle(sT)
+  local sF = string.match(sT, TEXT_PATTERN.C) or ""
+  return textUpper(sF)..textLower(string.sub(sT, string.len(sF) + 1))
+end
+
+--[[
+ * Rebuilds every word in a text. The underscores around a word are kept
+ * A minus joins two words only when it is between letters, as in `kebab-case`
+ * fP > Converts a word part. Receives the part and its index
+ * sS > Separator between the parts
+]]
+local function convertWords(sT, fP, sS)
+  local tO, iP = {}, 1
+  while(true) do
+    local iS, iE = string.find(sT, TEXT_PATTERN.W, iP)
+    if(not iS) then break end
+    local sL = string.find(sT, "^[%a_\128-\255]", iS)
+    local eL = string.find(sT, "^%-[%a\128-\255]", iE + 1)
+    while(sL and eL) do
+      iE = select(2, string.find(sT, TEXT_PATTERN.W, iE + 2))
+      eL = string.find(sT, "^%-[%a\128-\255]", iE + 1)
+    end
+    table.insert(tO, string.sub(sT, iP, iS - 1))
+    local sH, sW, sE = string.match(string.sub(sT, iS, iE), "^(_*)(.-)(_*)$")
+    local tP = splitWord(sW)
+    for iD = 1, #tP do tP[iD] = fP(tP[iD], iD) end
+    table.insert(tO, sH..table.concat(tP, sS)..sE)
+    iP = iE + 1
+  end
+  table.insert(tO, string.sub(sT, iP))
+  return table.concat(tO)
+end
+
+local function convertChars(sT, fC)
+  return (string.gsub(sT, TEXT_PATTERN.C, fC))
+end
+
+-- Letter case conversions available for the selected text
+local TEXT_CASE = {
+  ["upper"] = textUpper,
+  ["lower"] = textLower,
+  ["title"] = function(sT) return (string.gsub(sT, TEXT_PATTERN.T, textTitle)) end,
+  ["invert"] = function(sT)
+    return convertChars(sT, function(sC)
+      local sL = textLower(sC)
+      return (sL == sC and textUpper(sC) or sL)
+    end)
+  end,
+  ["random"] = function(sT)
+    return convertChars(sT, function(sC)
+      return (math.random(2) == 1 and textUpper(sC) or textLower(sC))
+    end)
+  end,
+  ["camell"] = function(sT)
+    return convertWords(sT, function(sP, iD)
+      return (iD == 1 and textLower(sP) or textTitle(sP))
+    end, "")
+  end,
+  ["camelu"] = function(sT) return convertWords(sT, textTitle, "") end,
+  ["snake"] = function(sT) return convertWords(sT, textLower, "_") end,
+  ["kebab"] = function(sT) return convertWords(sT, textLower, "-") end
+}
+
+--[[
+ * Reads the first number in a text. Returns nil when there is none
+ * bI > Read only integers, so the decimals and the exponent are skipped
+]]
+local function textNumber(sT, bI)
+  local iS, sN = string.find(sT, bI and "%d" or "%.?%d")
+  if(not iS) then return nil end
+  if(bI) then -- Sort as integers only
+    sN = string.match(sT, "^%d+", iS)
+  else -- Sorts a general kinds of numbers
+    sN = string.match(sT, "^0[xX]%x+", iS) or
+         string.match(sT, "^%d+%.?%d*[eE][%+%-]?%d+", iS) or
+         string.match(sT, "^%.%d+[eE][%+%-]?%d+", iS) or
+         string.match(sT, "^%d+%.%d+", iS) or
+         string.match(sT, "^%.%d+", iS) or
+         string.match(sT, "^%d+", iS)
+  end -- The number literal is extracted
+  local nN = tonumber(sN)
+  if(not nN) then return nil end
+  local sS = string.sub(sT, 1, iS - 1)
+  if(string.find(sS, "^%-$") or
+     string.find(sS, "[^%w_%)%]\128-\255]%-$")) then
+    nN = -nN -- The number has an unary minus
+  end -- Return the actual number value
+  return nN
 end
 
 local PANEL = {}
@@ -250,34 +403,33 @@ function PANEL:SetTabInsert(bool)
 end
 
 --[[
- * Converts the selected text to upper or lower case
- * The byte length does not change, so the selection stays valid
- * and the bookmarks do not move. Registers as one undo step
- * bU > Convert to uppercase, otherwise to lowercase
+ * Converts the case of the selected text. Registers as one undo step
+ * The same text stays selected, even when its length is changed
+ * sM > Conversion: title, upper, lower, invert, camell, camelu, snake, kebab, random
+ * Returns false when there is nothing selected
 ]]
-function PANEL:ConvertCase(bU)
-  if(not self:HasSelection()) then return end
-  local tC = self:CopyPosition(self.Caret)
-  local tS = self:CopyPosition(self.Start)
+function PANEL:ConvertCase(sM)
+  local fC = TEXT_CASE[sM]
+  if(not fC) then return false end
+  if(not self:HasSelection()) then return false end
+  local tA = self:MakeSelection(self:Selection())
+  local bB = (tA[1] == self.Caret[1] and tA[2] == self.Caret[2]) -- Selected backwards
   local sO = self:GetSelection()
-  local sN = (bU and string.upper(sO) or string.lower(sO))
-  if(sN == sO) then return end -- Nothing changed so keep the undo stack clean
+  local sN = fC(sO)
+  if(sN == sO) then return true end -- Nothing changed so keep the undo stack clean
   self:SetSelection(sN)
-  self.Caret, self.Start = tC, tS -- Keep the same selection and direction
+  self.Start = tA -- The caret is at the end of the new text
+  if(bB) then self.Start, self.Caret = self.Caret, self.Start end
   self:ScrollCaret()
+  return true
 end
 
 --[[
- * Sorts lines alphabetically, ignoring case (ties keep a stable order)
- * With a selection only the rows it touches are sorted, otherwise all rows
- * The trailing empty row kept by the editor is not sorted
- * Registers as one undo step. The row count does not change,
- * so the bookmarks stay on their row numbers
- * bD > Sort descending (Z-A), otherwise ascending (A-Z)
+ * Returns the first and the last row being edited by the row operations
+ * These are the rows touched by the selection, otherwise all rows
+ * The trailing empty row kept by the editor is not included
 ]]
-function PANEL:SortLines(bD)
-  local tR = self:GetTable().Rows
-  if(not istable(tR)) then return end
+function PANEL:GetEditRows()
   local nR = self:GetRownum()
   local iS, iE = 1, nR
   if(self:HasSelection()) then
@@ -286,42 +438,134 @@ function PANEL:SortLines(bD)
     -- A selection ending at the start of a row does not include that row
     if(tB[2] == 1 and iE > iS) then iE = iE - 1 end
   end
-  -- Keep the trailing empty row at the bottom
-  if(iE == nR and iE > iS and tR[iE] == "") then iE = iE - 1 end
-  if(iE <= iS) then return end -- Nothing to sort
+  if(iE == nR and iE > iS and self.Rows[iE] == "") then iE = iE - 1 end
+  return iS, iE
+end
 
-  local tN = {} -- Rows with their original index for a stable sort
-  for iR = iS, iE do table.insert(tN, {tR[iR], string.lower(tR[iR]), iR}) end
-  table.sort(tN, function(u, v)
-    if(u[2] ~= v[2]) then
-      if(bD) then return u[2] > v[2] end
-      return u[2] < v[2]
-    end -- Same text ignoring case
-    if(u[1] ~= v[1]) then
-      if(bD) then return u[1] > v[1] end
-      return u[1] < v[1]
-    end -- Identical rows keep their order
-    return u[3] < v[3]
-  end)
-
-  local tL, bC = {}, false
-  for iD = 1, #tN do
-    tL[iD] = tN[iD][1]
-    if(tL[iD] ~= tR[iS + iD - 1]) then bC = true end
-  end -- Already sorted so keep the undo stack clean
+--[[
+ * Replaces a block of rows and selects the result. Registers as one undo step
+ * iS, iE > First and last row of the block
+ * tN     > The new rows
+ * tM     > Maps old to new row index in the block when rows are removed
+ *          The bookmarks follow it. They keep their row numbers otherwise
+]]
+function PANEL:SetRowBlockText(iS, iE, tN, tM)
+  local tR, nN, bC = self.Rows, #tN, (#tN ~= iE - iS + 1)
+  for iD = 1, nN do if(bC) then break end
+    bC = (tN[iD] ~= tR[iS + iD - 1])
+  end -- Same text so keep the undo stack clean
   if(not bC) then return end
-
-  local tC = self:CopyPosition(self.Caret)
   local tA = {{iS, 1}, {iE, string.len(tR[iE]) + 1}}
-  self:SetArea(tA, table.concat(tL, TOKEN_CLASSIFY.EOL.I))
-
-  -- Select the sorted block
+  if(nN == 0) then -- Remove the line break as well
+    if(iE == self:GetRownum()) then return end
+    tA[2] = {iE + 1, 1}
+  end
+  local tK, tB = {}, self.Book
+  if(tM) then
+    for iD = 1, #tB do
+      local iR = tB[iD][1][1]
+      if(iR > iE) then iR = iR - (iE - iS + 1) + nN
+      elseif(iR >= iS) then iR = (tM[iR - iS + 1] and iS + tM[iR - iS + 1] - 1 or nil) end
+      if(iR) then table.insert(tK, {{iR, 1}, {iR, 1}}) end
+    end
+  end
+  local tC = self:CopyPosition(self.Caret)
+  self:SetArea(tA, table.concat(tN, TOKEN_CLASSIFY.EOL.I))
+  if(tM) then
+    for iD = #tB, 1, -1 do table.remove(tB, iD) end -- Keep the ID and Row keys
+    for iD = 1, #tK do tB[iD] = tK[iD] end
+    tB.ID = math.min(tonumber(tB.ID) or 0, #tB)
+    self:RefreshBookMarks()
+  end
+  -- Select the new block
   self.Start = {iS, 1}
-  self.Caret = {iE, string.len(tR[iE]) + 1}
-  -- Undo returns the caret to where it was before the sort
+  local iL = math.max(iS + nN - 1, iS)
+  self.Caret = (nN > 0 and {iL, string.len(self.Rows[iL]) + 1} or {iS, 1})
+  -- Undo returns the caret to where it was before the change
   local tU = self.Undo[#self.Undo]
   if(tU) then tU[3], tU[4] = tC, self:CopyPosition(self.Caret) end
   self:ScrollCaret()
+end
+
+--[[
+ * Sorts lines. Rows with equal values keep a stable order
+ * With a selection only the rows it touches are sorted, otherwise all rows
+ * The trailing empty row kept by the editor is not sorted
+ * Registers as one undo step. The row count does not change,
+ * so the bookmarks stay on their row numbers
+ * bD > Sort descending, otherwise ascending
+ * sM > What is compared: `fold` for text ignoring the case (default),
+ *      `text` for text with case, `number` for the first number in the row
+ *      or `integer` for the same without decimals
+ *      Rows without a number are always placed at the end
+]]
+function PANEL:SortLines(bD, sM)
+  local iS, iE = self:GetEditRows()
+  local bN = (sM == "number" or sM == "integer")
+  local tN = {} -- Rows with their value and original index
+  for iR = iS, iE do
+    local sL = self.Rows[iR]
+    local vV = ((sM == "text") and sL or textLower(sL))
+    if(bN) then vV = textNumber(sL, sM == "integer") end
+    table.insert(tN, {sL, vV, iR})
+  end
+  table.sort(tN, function(u, v)
+    if(u[2] ~= v[2]) then
+      if(u[2] == nil) then return false end
+      if(v[2] == nil) then return true end
+      if(bD) then return u[2] > v[2] end
+      return u[2] < v[2]
+    end
+    if(not bN and u[1] ~= v[1]) then -- Same text ignoring case
+      if(bD) then return u[1] > v[1] end
+      return u[1] < v[1]
+    end
+    return u[3] < v[3]
+  end)
+  for iD = 1, #tN do tN[iD] = tN[iD][1] end
+  self:SetRowBlockText(iS, iE, tN)
+end
+
+--[[
+ * Reverses or randomizes the order of the rows
+ * bR > Use random order, otherwise reverse it
+]]
+function PANEL:OrderLines(bR)
+  local iS, iE = self:GetEditRows()
+  local tN = {}
+  for iR = iE, iS, -1 do table.insert(tN, self.Rows[iR]) end
+  if(bR) then
+    for iD = #tN, 2, -1 do
+      local iN = math.random(iD)
+      tN[iD], tN[iN] = tN[iN], tN[iD]
+    end
+  end
+  self:SetRowBlockText(iS, iE, tN)
+end
+
+--[[
+ * Removes rows. The bookmarks stay on the rows which are left
+ * bE > Remove the empty rows, otherwise the copies of the previous rows
+]]
+function PANEL:RemoveLines(bE)
+  local iS, iE = self:GetEditRows()
+  local tN, tM, tU = {}, {}, {} -- New rows, old to new index, used rows
+  for iR = iS, iE do
+    local sL = self.Rows[iR]
+    if((bE and sL ~= "") or (not bE and not tU[sL])) then
+      table.insert(tN, sL)
+      tU[sL], tM[iR - iS + 1] = true, #tN
+    end
+  end
+  self:SetRowBlockText(iS, iE, tN, tM)
+end
+
+--[[
+ * Joins the rows in a single one. Every line break becomes a space
+]]
+function PANEL:JoinLines()
+  local iS, iE = self:GetEditRows()
+  self:SetRowBlockText(iS, iE, {table.concat(self.Rows, " ", iS, iE)})
 end
 
 --[[
@@ -498,44 +742,89 @@ function PANEL:IsBookMarkRow(iR)
 end
 
 --[[
- * Trim trailing spaces
- * Registered as a single undo step covering only the changed rows
+ * Trim trailing spaces and tabs
+ * With a selection only the rows it touches are trimmed, otherwise all rows
  * bF > Trim the leading spaces instead
+ * bB > Trim both the leading and the trailing spaces
 ]]
-function PANEL:TrimSpaces(bF)
-  local tR = self:GetTable().Rows
-  if(not istable(tR)) then return end
-  local sP = (bF and "^%s+" or "%s+$")
-  local nR = self:GetRownum()
-  local tN, iF, iL = {}, nil, nil -- Trimmed rows, first and last changed row
-  for iR = 1, nR do
-    local sO = tR[iR]
-    local sN = string.gsub(sO, sP, "") -- Keep only the first return value
-    tN[iR] = sN
-    if(sN ~= sO) then iF = (iF or iR); iL = iR end
+function PANEL:TrimSpaces(bF, bB)
+  return self:UpdateLines(function(sL)
+    if(bF or bB) then sL = string.gsub(sL, "^%s+", "") end
+    if(not bF or bB) then sL = string.gsub(sL, "%s+$", "") end
+    return sL
+  end, function(tP, sO, sN)
+    local nC = tP[2]
+    if(bF or bB) then -- Column shifted by the removed leading spaces
+      nC = math.max(nC - string.len(string.match(sO, "^%s*")), 1)
+    end
+    return math.min(nC, string.len(sN) + 1)
+  end)
+end
+
+--[[
+ * Converts tabs to spaces or spaces to tabs. The text stays on the same place
+ * because the tab stops are used. Single spaces between words are not converted
+ * bT > Convert to tabs, otherwise to spaces
+ * bA > Convert everything in the row, otherwise only the leading blanks
+]]
+function PANEL:ConvertBlanks(bT, bA)
+  local nT = self:GetTabSize()
+  return self:UpdateLines(function(sL)
+    local tO, vis, iP = {}, 0, 1
+    while(iP <= string.len(sL)) do
+      local iS, iE = string.find(sL, "^[ \t]+", iP)
+      if(iS) then
+        local sB, beg = string.sub(sL, iS, iE), vis
+        for iC = iS, iE do vis = vis + self:GetCellWidth(string.byte(sL, iC), vis) end
+        if(not bT) then sB = string.rep(" ", vis - beg)
+        elseif(iS == 1 or sB ~= " ") then sB = ""
+          local nS = beg - beg % nT + nT -- Next tab stop
+          while(nS <= vis) do sB, beg, nS = sB.."\t", nS, nS + nT end
+          sB = sB..string.rep(" ", vis - beg)
+        end
+        table.insert(tO, sB)
+      else
+        iE = (string.find(sL, "[ \t]", iP) or (string.len(sL) + 1)) - 1
+        local sT = string.sub(sL, iP, iE)
+        vis = vis + self:GetCellCount(sT)
+        table.insert(tO, sT)
+      end
+      iP = iE + 1
+      if(not bA) then table.insert(tO, string.sub(sL, iP)); break end
+    end
+    return table.concat(tO)
+  end, function(tP, sO, sN, nV) return self:VisualToColumn(tP[1], nV) end)
+end
+
+--[[
+ * Changes every edited row without changing their count
+ * Registered as a single undo step covering only the changed rows
+ * fR > Returns the new text of a row
+ * fC > Returns the new column of a position. Receives the position,
+ *      the old and the new text of its row and the old visual column
+]]
+function PANEL:UpdateLines(fR, fC)
+  local iS, iE = self:GetEditRows()
+  local tN, iF, iL = {}, nil, nil -- New rows, first and last changed row
+  for iR = iS, iE do
+    tN[iR] = fR(self.Rows[iR])
+    if(tN[iR] ~= self.Rows[iR]) then iF = (iF or iR); iL = iR end
   end
   if(not iF) then return end -- Nothing changed so keep the undo stack clean
-
-  -- Carets after the trim. Same row, column shifted by the removed leading spaces
-  local function trimAdust(tP)
-    local sO, sN, nC = tR[tP[1]], tN[tP[1]], tP[2]
-    if(bF) then nC = math.max(nC - (#sO - #sN), 1) end
-    return {tP[1], math.min(nC, #sN + 1)}
-  end
-
-  local tC = self:CopyPosition(self.Caret)
-  local tS = self:CopyPosition(self.Start)
-  local tCa, tSa = trimAdust(tC), trimAdust(tS)
-
+  local tC, tS = self:CopyPosition(self.Caret), self:CopyPosition(self.Start)
+  local sC, sS = self.Rows[tC[1]], self.Rows[tS[1]]
+  local vC, vS = self:ColumnToVisual(tC[1], tC[2]), self:ColumnToVisual(tS[1], tS[2])
   -- Replace only the changed rows. Same row count so the rows do not shift
-  local tA = {{iF, 1}, {iL, string.len(tR[iL]) + 1}}
-  self:SetArea(tA, table.concat(tN, "\n", iF, iL))
-
-  self.Caret, self.Start = tCa, tSa
+  self:SetArea({{iF, 1}, {iL, string.len(self.Rows[iL]) + 1}}, table.concat(tN, TOKEN_CLASSIFY.EOL.I, iF, iL))
+  local function Move(tP, sO, nV)
+    local sN = self.Rows[tP[1]]
+    return {tP[1], (sN == sO) and tP[2] or fC(tP, sO, sN, nV)}
+  end
+  self.Caret, self.Start = Move(tC, sC, vC), Move(tS, sS, vS)
   -- SetArea stored {range, old text, caret before, caret after}
   -- Point them at the real carets, otherwise undo jumps to the first changed row
   local tU = self.Undo[#self.Undo]
-  if(tU) then tU[3], tU[4] = tC, self:CopyPosition(tCa) end
+  if(tU) then tU[3], tU[4] = tC, self:CopyPosition(self.Caret) end
 end
 
 --[[
@@ -1099,10 +1388,10 @@ function PANEL:OnMousePressed(code)
       local pCase, oCase = pMenu:AddSubMenu(language.GetPhrase("luapad.editor.casing"))
       oCase:SetImage(luapad.ToIcon("text_smallcaps"))
       pCase:AddOption(language.GetPhrase("luapad.editor.casing.lower"), function()
-        self:ConvertCase(false)
+        self:ConvertCase("lower")
       end):SetImage(luapad.ToIcon("text_lowercase"))
       pCase:AddOption(language.GetPhrase("luapad.editor.casing.upper"), function()
-        self:ConvertCase(true)
+        self:ConvertCase("upper")
       end):SetImage(luapad.ToIcon("text_uppercase"))
     end
     -- Sort the selected rows, or the whole document without a selection
@@ -1406,14 +1695,17 @@ function PANEL:SyntaxColorRowID(row)
   local g_Lifn = TOKEN_CLASSIFY.FNL
   local g_Strm = TOKEN_CLASSIFY.STR
   local g_Opts = TOKEN_CLASSIFY.OPS
+  local g_Indx = TOKEN_CLASSIFY.IDX
   local g_Wurl = TOKEN_CLASSIFY.URL
 
   self:InitColorRowID(row)
 
   local char, last = self:ConsumeChar()
+  local lope = nil -- The operator right before the next token
 
   while self:GetChar() do
-    local token = ""
+    local token, oper = "", lope
+    lope = nil -- Valid only for the current token
     self.Str = ""
 
     self:ConsumeSpan(g_Skip.E)
@@ -1514,7 +1806,7 @@ function PANEL:SyntaxColorRowID(row)
           end
         elseif ((gstr == "e" or not g_Type[tgstr]) and sstr == string.upper(sstr)) then
           token = "code.enumerator" -- Neither function nor table capitalized
-        elseif (gstr == "m") then
+        elseif ((oper and g_Indx[oper] or gstr) == "m") then
           token = "code.metatable"
         else
           token = "code.function"
@@ -1537,7 +1829,7 @@ function PANEL:SyntaxColorRowID(row)
         if(sP) then -- There is a next character
           local bP = g_Opts[sP] -- Multi character
           if(bP and isbool(bP)) then
-            token = "code.operator"
+            token, lope = "code.operator", sP
             self:AdvanceSpan(iC + iS - 1); break
           end -- Multi character operator is found
         end -- Operator is not populated
@@ -2021,22 +2313,6 @@ function PANEL:SetSelection(text)
 end
 
 --[[
- * Converts text for a search ignoring the letter case
- * The byte length never changes, so the positions match the original
- * Cyrillic is handled as well, because `string.lower` works for ASCII only
-]]
-local function searchFold(sT)
-  local sT = string.lower(sT)
-  if(not string.find(sT, "\208", 1, true)) then return sT end
-  return (string.gsub(sT, "\208([\128-\175])", function(sC)
-    local nC = string.byte(sC)
-    if(nC <= 143) then return "\209"..string.char(nC + 16) end
-    if(nC <= 159) then return "\208"..string.char(nC + 32) end
-    return "\209"..string.char(nC - 32)
-  end))
-end
-
---[[
  * Converts a Lua pattern so its letters match both cases
  * The searched text is not changed, so the captures keep their case
  * Arguments of `%bxy` and letters that are not ASCII remain case sensitive
@@ -2086,7 +2362,7 @@ function PANEL:GetSearchQuery(sC, tO)
     Word = tobool(tO.Word), Wrap = tobool(tO.Wrap), Patt = tobool(tO.Patt)}
   if(not tobool(tO.Case)) then
     if(tQ.Patt) then tQ.Find = searchFoldPattern(sC)
-    else tQ.Find, tQ.Fold = searchFold(sC), true end
+    else tQ.Find, tQ.Fold = textLower(sC), true end
   end
   tQ.Head = (tQ.Patt and string.sub(sC, 1, 1) == "^")
   return tQ
@@ -2101,7 +2377,7 @@ end
 ]]
 function PANEL:FindInRow(sL, tQ, iI)
   local iI, nL = (iI or 1), string.len(sL)
-  local sT = (tQ.Fold and searchFold(sL) or sL)
+  local sT = (tQ.Fold and textLower(sL) or sL)
   while(iI <= nL) do
     -- The anchor is the row start and not the column where the search begins
     if(tQ.Head and iI > 1) then return nil end
@@ -2438,7 +2714,7 @@ function PANEL:CustomOnKeyCodePressed(code)
     if (code == KEY_F2) then
       self:ToggleBookMark(); return true
     elseif (code == KEY_F5) then
-      self:ConvertCase(shift); return true
+      self:ConvertCase(shift and "upper" or "lower"); return true
     elseif (code == KEY_F3) then
       luapad.SearchNext(true); return true
     elseif(code == KEY_F4) then
