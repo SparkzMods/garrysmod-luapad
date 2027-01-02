@@ -1,0 +1,6 @@
+"AddonInfo"
+{
+  "name"        "Luapad Advanced"
+  "author_name" "DVD"
+  "info"        "In-game text editor with multiple tabs and lots of added features. Based on the original Luapad by DarKSunrise and SparkZ."
+}

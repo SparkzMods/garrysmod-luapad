@@ -1,0 +1,77 @@
+[img=https://i.imgur.com/2txEPIN.gif][/img]
+
+This page uses [url=https://steamcommunity.com/comment/Guide/formattinghelp]steam formatting[/url]. I prefer markdown, though.
+
+[h1] Description [/h1]
+Luapad is an in-game scripting environment that lets you write, save, and run Lua code without leaving Garry's Mod. This advanced version overhauls the original editor with Notepad++ like functionality, multiple tabs, themes, and full localization, while keeping code execution restricted to the people who should have it.
+
+[h1] Feature List [/h1]
+[list]
+ [*] Multi-tab editor that remembers its open tabs, the active tab and every per-tab setting between sessions
+ [*] Lua syntax highlighting built from the live game: global functions, libraries, enumerations and metatables are detected automatically
+ [*] Syntax token cache is regenerated after a configurable number of days or on demand with [b]luapad_syntax_reload[/b]
+ [*] Code execution on the client, on the server, on both ( shared ) or broadcast to every connected client
+ [*] Server and broadcast execution are reserved for super-admins and client execution respects [b]sv_allowcslua[/b]
+ [*] File browser for the [b]data[/b], [b]lua[/b], [b]addons[/b], [b]download[/b] and [b]gamemodes[/b] folders
+ [*] Files outside the data folder open read-only, so game and addon files cannot be overwritten
+ [*] Light and dark themes with bold variants, color inversion and themes taken from any installed Derma skin
+ [*] Custom themes can be exported to a file and applied to one tab or to all tabs at once ( hold Shift )
+ [*] Bundled [b]JetBrains Mono NL[/b] monospace font with six sizes ( Ctrl + mouse wheel to zoom )
+ [*] Word wrap, real tabs or spaces, adjustable tab size and auto-fitting line number gutter
+ [*] Show paragraph mode that draws spaces, tabs and line endings
+ [*] Search and replace window with plain text or Lua patterns, forward ( F3 ) and backwards ( Ctrl + F3 )
+ [*] Bookmarks ( Ctrl + F2 to toggle, F2 to jump ) that follow the text when lines are added or removed
+ [*] Go to row, trim trailing or leading spaces, block indent and upper / lower case conversion ( Ctrl + F5 )
+ [*] Edit menus for trimming, tabs and spaces, title / camel / snake / kebab case, removing, ordering and sorting lines
+ [*] Unlimited undo and redo for every edit including trimming and case changes
+ [*] Links in the code can be opened in the Steam overlay from the context menu
+ [*] Tab list for quick switching, plus tab sorting by name, path, type or content length
+ [*] Custom tab labels and icons, plus copying of a file's name, path, date, size or theme
+ [*] Refresh, close or save the current tab, the tabs to the left or right, the others or all of them
+ [*] User settings panel and an admin settings panel that applies the values on the server
+ [*] Admins decide whether file operations may reach the whole data or game folder
+ [*] Every tooltip, menu item and status message can be translated through the localization files
+ [*] Status bar with colored messages and sounds for success, warnings and errors
+[/list]
+
+[h1] Keyboard shortcuts [/h1]
+[list]
+ [*] [b]Ctrl + N[/b] new file, [b]Ctrl + O[/b] open, [b]Ctrl + S[/b] save, [b]Ctrl + Alt + S[/b] save as
+ [*] [b]Ctrl + G[/b] run on the client, [b]Ctrl + T[/b] run on the server, [b]Ctrl + B[/b] run shared
+ [*] [b]Ctrl + F[/b] search, [b]Ctrl + H[/b] replace, [b]F3[/b] / [b]Ctrl + F3[/b] next / previous match
+ [*] [b]Ctrl + Z[/b] undo, [b]Ctrl + Y[/b] redo, [b]Ctrl + A[/b] select all
+ [*] [b]Tab[/b] / [b]Shift + Tab[/b] indent / unindent the selection
+ [*] [b]Ctrl + F4[/b] close the tab, [b]Alt + F4[/b] close the editor, [b]F1[/b] about
+[/list]
+
+[h1] Server configuration [/h1]
+[list]
+ [*] [b]luapad_adminonly[/b] makes the addon usable by admins only ( enabled by default )
+ [*] [b]luapad_endataorg[/b] allows file operations in the whole data folder
+ [*] [b]luapad_engameorg[/b] allows file operations in the whole game folder
+ [*] [b]luapad_chatmtime[/b] sets the delay between access denied chat messages
+ [*] [b]luapad_autorenew[/b] sets after how many days the syntax cache is rebuilt ( 0 disables it )
+[/list]
+
+[h1] Manual and troubleshooting [/h1]
+[list]
+ [*] Open the editor with the [b]luapad[/b] console command, binding it to a key is recommended
+ [*] When you are searching for [url=https://github.com/dvdvideo1234/garrysmod-luapad]the official GIT repository click here[/url]
+ [*] When you have problems and you need to [url=https://github.com/dvdvideo1234/garrysmod-luapad/issues]report an issue post it here[/url]
+ [*] Some people do not have accounts on GitHub, so [url=https://github.com/dvdvideo1234/garrysmod-luapad/archive/main.zip]you can obtain a *.ZIP file[/url]
+[/list]
+
+[h1] Credits [/h1]
+[list]
+ [*] Original Luapad by [b]DarKSunrise[/b] aka Assassini, ported to GMod 13 by [b]SparkZ[/b]
+ [*] Editor based on the Wire Expression 2 editor by Andreas "Syranide" Svensson
+ [*] Icons: [url=http://www.famfamfam.com/lab/icons/silk/]Silk icon set by Mark James[/url] ( CC BY 2.5 )
+ [*] Font: [url=https://www.jetbrains.com/lp/mono/#intro]JetBrains Mono NL by JetBrains[/url] ( Fee License with credit )
+[/list]
+
+Reuploading and source stealing will not be tolerated!
+Selling it is also out of the question, as the open source suggests!
+
+If you want to support me and you like what I do:
+
+paypal.me/DeyanVasilev
